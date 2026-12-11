@@ -1,16 +1,27 @@
 from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from app.utils.storage import MEDIA_ROOT
 
 from app.core.config import settings
 from app.modules.health.router import router as health_router
 from app.modules.users.router import router as user_router
 from app.modules.auth.router import router as auth_router
 from app.modules.domains.router import router as domain_router
+from app.modules.sellers.router import router as seller_router
 
+# App Initialization
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
     description=settings.APP_DESCRIPTION,
     debug=settings.DEBUG
+)
+
+# Mounting the Image directory
+app.mount(
+    "/media",
+    StaticFiles(directory=MEDIA_ROOT),
+    name="media",
 )
 
 # Health module router initialization
@@ -24,3 +35,6 @@ app.include_router(user_router)
 
 # Domain module router initialization
 app.include_router(domain_router)
+
+# Seller module router initialization
+app.include_router(seller_router)

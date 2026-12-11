@@ -12,7 +12,7 @@ from app.modules.sellers.schemas import (
 )
 from app.modules.users.models import User, UserRole
 
-
+# Router initialization
 router = APIRouter(
     prefix="/sellers",
     tags=["Sellers"],

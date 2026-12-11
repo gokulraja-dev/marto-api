@@ -224,3 +224,6 @@ __marimo__/
 
 # Database
 data/
+
+# Application Medias
+media/

@@ -8,6 +8,8 @@ from app.modules.users.router import router as user_router
 from app.modules.auth.router import router as auth_router
 from app.modules.domains.router import router as domain_router
 from app.modules.sellers.router import router as seller_router
+from app.modules.categories.router import router as categories_router
+from app.modules.products.router import router as products_router
 
 # App Initialization
 app = FastAPI(
@@ -38,3 +40,9 @@ app.include_router(domain_router)
 
 # Seller module router initialization
 app.include_router(seller_router)
+
+# Categories module router initialization
+app.include_router(categories_router)
+
+# Products module router initialization
+app.include_router(products_router)

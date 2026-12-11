@@ -27,7 +27,7 @@ async def save_uploaded_image(
     image_type: str,
 ) -> str:
 
-    if image_type not in {"logo", "gallery"}:
+    if image_type not in {"logo", "gallery", "products"}:
         raise ValueError("Invalid image type")
 
     content = await file.read(MAX_IMAGE_SIZE + 1)

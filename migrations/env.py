@@ -17,7 +17,8 @@ from app.database.base import Base
 from app.modules.users.models import User
 from app.modules.domains.models import Domain
 from app.modules.sellers import models
-
+from app.modules.categories import models
+from app.modules.products import models
 
 config = context.config
 

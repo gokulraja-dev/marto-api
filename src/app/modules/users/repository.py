@@ -1,8 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from .schemas import UserCreate
-from .models import User
+from .models import User, UserRole
 
 # Method to get the user by email
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
@@ -29,3 +28,11 @@ async def create_user(db: AsyncSession, **kwargs) -> User:
     await db.commit()
     await db.refresh(user)
     return user
+
+# Method to get the admin user
+async def get_admin_user(db: AsyncSession) -> User:
+    result = await db.execute(
+        select(User).where(User.role == UserRole.ADMIN)
+    )
+
+    return result.scalar_one_or_none()

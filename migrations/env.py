@@ -15,6 +15,7 @@ sys.path.insert(
 from app.core.config import settings
 from app.database.base import Base
 from app.modules.users.models import User
+from app.modules.domains.models import Domain
 
 
 config = context.config

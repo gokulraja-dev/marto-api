@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, status, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import require_roles
@@ -8,6 +8,7 @@ from app.modules.domains.schemas import (
     DomainCreate,
     DomainUpdate,
     DomainResponse,
+    DomainImageResponse
 )
 from app.modules.users.models import UserRole
 
@@ -65,3 +66,53 @@ async def update_domain(
     db: AsyncSession = Depends(get_db),
 ):
     return await service.update_domain(db, domain_id, payload)
+
+
+@router.post(
+    "/{domain_id}/images",
+    response_model=list[DomainImageResponse],
+)
+async def upload_domain_images(
+    domain_id: int,
+    files: list[UploadFile] = File(...),
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_roles(UserRole.ADMIN)),
+):
+    return await service.upload_domain_images(db, domain_id, files)
+
+
+@router.get(
+    "/{domain_id}/images",
+    response_model=list[DomainImageResponse],
+)
+async def get_domain_images(
+    domain_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_roles(UserRole.ADMIN)),
+):
+    return await service.get_domain_images(db, domain_id)
+
+
+@router.delete("/{domain_id}/images/{image_id}")
+async def delete_domain_image(
+    domain_id: int,
+    image_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_roles(UserRole.ADMIN)),
+):
+    return await service.delete_domain_image(db, domain_id, image_id)
+
+
+@router.patch(
+    "/{domain_id}/images/{image_id}/primary",
+    response_model=DomainImageResponse,
+)
+async def set_primary_domain_image(
+    domain_id: int,
+    image_id: int,
+    db: AsyncSession = Depends(get_db),
+    current_user=Depends(require_roles(UserRole.ADMIN)),
+):
+    return await service.set_primary_domain_image(
+        db, domain_id, image_id
+    )

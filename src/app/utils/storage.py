@@ -1,4 +1,3 @@
-
 import asyncio
 from io import BytesIO
 from pathlib import Path
@@ -20,14 +19,13 @@ ALLOWED_FORMATS = {
     "WEBP": ".webp",
 }
 
-
 async def save_uploaded_image(
     file: UploadFile,
-    seller_id: int,
+    owner_id: int,
     image_type: str,
 ) -> str:
 
-    if image_type not in {"logo", "gallery", "products"}:
+    if image_type not in {"logo", "gallery", "products", "domains"}:
         raise ValueError("Invalid image type")
 
     content = await file.read(MAX_IMAGE_SIZE + 1)
@@ -73,12 +71,19 @@ async def save_uploaded_image(
 
     extension = ALLOWED_FORMATS[image_format]
 
-    relative_path = (
-        Path("sellers")
-        / str(seller_id)
-        / image_type
-        / f"{uuid4().hex}{extension}"
-    )
+    if image_type == "domains":
+        relative_path = (
+            Path("domains")
+            / str(owner_id)
+            / f"{uuid4().hex}{extension}"
+        )
+    else:
+        relative_path = (
+            Path("sellers")
+            / str(owner_id)
+            / image_type
+            / f"{uuid4().hex}{extension}"
+        )
 
     file_path = MEDIA_ROOT / relative_path
 
@@ -91,6 +96,7 @@ async def save_uploaded_image(
     await asyncio.to_thread(file_path.write_bytes, content)
 
     return f"/media/{relative_path.as_posix()}"
+
 
 
 async def delete_stored_image(image_url: str) -> None:

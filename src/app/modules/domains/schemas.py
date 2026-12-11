@@ -1,7 +1,6 @@
-
 from datetime import datetime
 
-from pydantic import BaseModel, Field, ConfigDict
+from pydantic import BaseModel, Field, ConfigDict, computed_field
 
 
 class DomainCreate(BaseModel):
@@ -23,5 +22,17 @@ class DomainResponse(BaseModel):
     slug: str
     description: str | None
     is_active: bool
+    primary_image: str | None = None
     created_at: datetime
     updated_at: datetime
+
+class DomainImageResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    domain_id: int
+    image_url: str
+    caption: str | None
+    display_order: int
+    is_primary: bool
+    created_at: datetime

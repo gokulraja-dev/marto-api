@@ -13,6 +13,15 @@ async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
 
     return result.scalar_one_or_none()
 
+# Method to get the user by user id
+async def get_user_by_userid(db: AsyncSession, user_id: int) -> User | None:
+
+    result = await db.execute(
+        select(User).where(User.id == user_id)
+    )
+
+    return result.scalar_one_or_none()
+
 # Method to create new user
 async def create_user(db: AsyncSession, **kwargs) -> User:
     user = User(**kwargs)

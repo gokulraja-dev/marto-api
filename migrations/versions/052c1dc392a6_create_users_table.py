@@ -1,8 +1,8 @@
 """create users table
 
-Revision ID: 248d3a1eba0f
+Revision ID: 052c1dc392a6
 Revises: 
-Create Date: 2026-12-10 10:29:26.610559
+Create Date: 2026-12-10 15:42:12.728434
 
 """
 from typing import Sequence, Union
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 
 
 # revision identifiers, used by Alembic.
-revision: str = '248d3a1eba0f'
+revision: str = '052c1dc392a6'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

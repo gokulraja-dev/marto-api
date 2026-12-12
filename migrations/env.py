@@ -20,6 +20,7 @@ from app.modules.sellers import models
 from app.modules.categories import models
 from app.modules.products import models
 from app.modules.addresses import models
+from app.modules.cart import models
 
 config = context.config
 

@@ -13,6 +13,7 @@ from app.modules.products.router import router as products_router
 from app.modules.storefront.router import router as storefront_router
 from app.modules.discovery.router import router as discovery_router
 from app.modules.addresses.router import router as addresses_router
+from app.modules.cart.router import router as cart_router
 
 # App Initialization
 app = FastAPI(
@@ -51,10 +52,13 @@ app.include_router(categories_router)
 app.include_router(products_router)
 
 # Storefront module router initialization
-app.include_router(storefront_router, prefix="/api/v1")
+app.include_router(storefront_router)
 
 # Domain discovery router initialization
 app.include_router(discovery_router)
 
 # Addresses module router initialization
 app.include_router(addresses_router)
+
+# Cart module router initialization
+app.include_router(cart_router)

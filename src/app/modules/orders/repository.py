@@ -1,0 +1,380 @@
+
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
+
+from app.modules.addresses.models import Address
+from app.modules.cart.models import Cart, CartItem
+from app.modules.categories.models import Category
+from app.modules.domains.models import Domain
+from app.modules.orders.models import Order, OrderItem, OrderStatus
+from app.modules.products.models import Product
+from app.modules.sellers.models import Seller
+
+
+# --------------------------------------------------
+# Address and Cart
+# --------------------------------------------------
+
+async def get_buyer_address(
+    db: AsyncSession,
+    buyer_id: int,
+    address_id: int,
+):
+    result = await db.execute(
+        select(Address).where(
+            Address.id == address_id,
+            Address.buyer_id == buyer_id,
+        )
+    )
+
+    return result.scalar_one_or_none()
+
+
+async def get_buyer_cart(
+    db: AsyncSession,
+    buyer_id: int,
+):
+    result = await db.execute(
+        select(Cart).where(Cart.buyer_id == buyer_id)
+    )
+
+    return result.scalar_one_or_none()
+
+
+async def get_checkout_items(
+    db: AsyncSession,
+    cart_id: int,
+):
+    result = await db.execute(
+        select(
+            CartItem,
+            Product,
+            Seller,
+            Category,
+            Domain,
+        )
+        .join(Product, CartItem.product_id == Product.id)
+        .join(Seller, Product.seller_id == Seller.id)
+        .join(Category, Product.category_id == Category.id)
+        .join(Domain, Category.domain_id == Domain.id)
+        .where(CartItem.cart_id == cart_id)
+        .order_by(CartItem.created_at)
+    )
+
+    return result.all()
+
+
+async def clear_cart_items(
+    db: AsyncSession,
+    cart_id: int,
+):
+    await db.execute(
+        delete(CartItem).where(
+            CartItem.cart_id == cart_id
+        )
+    )
+
+
+# --------------------------------------------------
+# Order Creation
+# --------------------------------------------------
+
+async def create_order(
+    db: AsyncSession,
+    order_data: dict,
+    items_data: list[dict],
+):
+    order = Order(**order_data)
+
+    db.add(order)
+
+    # Generate the order ID before creating its items.
+    await db.flush()
+
+    order_items = [
+        OrderItem(
+            order_id=order.id,
+            **item_data,
+        )
+        for item_data in items_data
+    ]
+
+    db.add_all(order_items)
+
+    await db.flush()
+
+    return order
+
+
+# --------------------------------------------------
+# Order Retrieval
+# --------------------------------------------------
+
+async def get_order_by_id(
+    db: AsyncSession,
+    order_id: int,
+):
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.id == order_id)
+    )
+
+    return result.scalar_one_or_none()
+
+
+async def get_order_by_number(
+    db: AsyncSession,
+    order_number: str,
+):
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.order_number == order_number)
+    )
+
+    return result.scalar_one_or_none()
+
+
+async def get_buyer_orders(
+    db: AsyncSession,
+    buyer_id: int,
+    offset: int,
+    limit: int,
+):
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.buyer_id == buyer_id)
+        .order_by(Order.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+
+    return result.scalars().all()
+
+
+async def count_buyer_orders(
+    db: AsyncSession,
+    buyer_id: int,
+):
+    result = await db.execute(
+        select(func.count(Order.id)).where(
+            Order.buyer_id == buyer_id
+        )
+    )
+
+    return result.scalar_one()
+
+
+async def get_seller_orders(
+    db: AsyncSession,
+    seller_id: int,
+    offset: int,
+    limit: int,
+):
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(Order.seller_id == seller_id)
+        .order_by(Order.created_at.desc())
+        .offset(offset)
+        .limit(limit)
+    )
+
+    return result.scalars().all()
+
+
+async def count_seller_orders(
+    db: AsyncSession,
+    seller_id: int,
+):
+    result = await db.execute(
+        select(func.count(Order.id)).where(
+            Order.seller_id == seller_id
+        )
+    )
+
+    return result.scalar_one()
+
+async def get_seller_by_user_id(
+    db: AsyncSession,
+    user_id: int,
+):
+    result = await db.execute(
+        select(Seller).where(Seller.user_id == user_id)
+    )
+
+    return result.scalar_one_or_none()
+
+
+async def reserve_product_stock(
+    db: AsyncSession,
+    product_id: int,
+    quantity: float,
+):
+    """
+    Returns:
+        True  - Stock successfully reserved.
+        False - Product missing or insufficient stock.
+        None  - Product has untracked inventory.
+    """
+
+    result = await db.execute(
+        select(Product.available_stock).where(
+            Product.id == product_id
+        )
+    )
+
+    available_stock = result.scalar_one_or_none()
+
+    if available_stock is None:
+        return None
+
+    result = await db.execute(
+        update(Product)
+        .where(
+            Product.id == product_id,
+            Product.available_stock.is_not(None),
+            Product.available_stock - Product.reserved_stock >= quantity,
+        )
+        .values(
+            reserved_stock=Product.reserved_stock + quantity,
+        )
+    )
+
+    return result.rowcount == 1
+
+
+async def release_product_stock(
+    db: AsyncSession,
+    product_id: int,
+    quantity: float,
+):
+    """
+    Releases previously reserved stock.
+
+    Returns False if the reservation cannot be released.
+    """
+
+    result = await db.execute(
+        select(Product.available_stock).where(
+            Product.id == product_id
+        )
+    )
+
+    available_stock = result.scalar_one_or_none()
+
+    if available_stock is None:
+        return True
+
+    result = await db.execute(
+        update(Product)
+        .where(
+            Product.id == product_id,
+            Product.reserved_stock >= quantity,
+        )
+        .values(
+            reserved_stock=Product.reserved_stock - quantity,
+        )
+    )
+
+    return result.rowcount == 1
+
+
+async def complete_product_stock(
+    db: AsyncSession,
+    product_id: int,
+    quantity: float,
+):
+    """
+    Deducts completed order quantity from physical stock
+    and releases the corresponding reservation.
+    """
+
+    result = await db.execute(
+        select(Product.available_stock).where(
+            Product.id == product_id
+        )
+    )
+
+    available_stock = result.scalar_one_or_none()
+
+    if available_stock is None:
+        return True
+
+    result = await db.execute(
+        update(Product)
+        .where(
+            Product.id == product_id,
+            Product.available_stock >= quantity,
+            Product.reserved_stock >= quantity,
+        )
+        .values(
+            available_stock=Product.available_stock - quantity,
+            reserved_stock=Product.reserved_stock - quantity,
+        )
+    )
+
+    return result.rowcount == 1
+
+
+async def get_seller_order(
+    db: AsyncSession,
+    seller_id: int,
+    order_id: int,
+):
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(
+            Order.id == order_id,
+            Order.seller_id == seller_id,
+        )
+    )
+
+    return result.scalar_one_or_none()
+
+
+async def update_order_status(
+    db: AsyncSession,
+    order: Order,
+    status: OrderStatus,
+):
+    order.status = status
+
+    await db.flush()
+
+    return order
+
+
+async def get_buyer_order(
+    db: AsyncSession,
+    buyer_id: int,
+    order_id: int,
+):
+    result = await db.execute(
+        select(Order)
+        .options(selectinload(Order.items))
+        .where(
+            Order.id == order_id,
+            Order.buyer_id == buyer_id,
+        )
+    )
+
+    return result.scalar_one_or_none()
+
+async def get_order_details(
+    db: AsyncSession,
+    order_id: int,
+):
+    result = await db.execute(
+        select(Order)
+        .options(
+            selectinload(Order.items)
+        )
+        .where(Order.id == order_id)
+    )
+
+    return result.scalar_one_or_none()

@@ -14,6 +14,7 @@ from app.modules.storefront.router import router as storefront_router
 from app.modules.discovery.router import router as discovery_router
 from app.modules.addresses.router import router as addresses_router
 from app.modules.cart.router import router as cart_router
+from app.modules.orders.router import router as orders_router
 
 # App Initialization
 app = FastAPI(
@@ -62,3 +63,6 @@ app.include_router(addresses_router)
 
 # Cart module router initialization
 app.include_router(cart_router)
+
+# Orders module router initialization
+app.include_router(orders_router)

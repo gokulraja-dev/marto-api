@@ -71,6 +71,12 @@ class Product(Base):
         Float, nullable=True
     )
 
+    reserved_stock: Mapped[float] = mapped_column(
+        Float,
+        default=0.0,
+        nullable=False,
+    )
+
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, nullable=False
     )

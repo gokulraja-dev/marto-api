@@ -383,18 +383,6 @@ async def get_seller_order(
     return result.scalar_one_or_none()
 
 
-async def update_order_status(
-    db: AsyncSession,
-    order: Order,
-    status: OrderStatus,
-):
-    order.status = status
-
-    await db.flush()
-
-    return order
-
-
 async def get_buyer_order(
     db: AsyncSession,
     buyer_id: int,

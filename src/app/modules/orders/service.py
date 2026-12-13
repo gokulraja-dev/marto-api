@@ -1,4 +1,5 @@
 
+from functools import wraps
 from math import ceil, isfinite
 from secrets import token_hex
 from datetime import datetime, timezone
@@ -17,6 +18,31 @@ from app.modules.orders.schemas import (
 )
 from app.modules.conversations import repository as conversation_repository
 from app.modules.notifications import service as notification_service
+
+
+def _busy_when_locked(func):
+    """
+    Order actions run in one transaction that the function rolls back itself.
+    If concurrent writers exhaust SQLite's busy timeout, nothing was committed;
+    report a retryable 503 instead of leaking the database error.
+    """
+
+    @wraps(func)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await func(*args, **kwargs)
+        except OperationalError as exc:
+            if "database is locked" not in str(exc):
+                raise
+
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="The order service is busy. Please try again in a moment.",
+                headers={"Retry-After": "1"},
+            )
+
+    return wrapper
+
 
 async def checkout(
     db: AsyncSession,
@@ -347,6 +373,7 @@ async def list_seller_orders(
     )
 
 
+@_busy_when_locked
 async def accept_order(
     db: AsyncSession,
     user_id: int,
@@ -382,7 +409,23 @@ async def accept_order(
                 detail="Only requested orders can be accepted.",
             )
 
-        # 1. Reserve inventory for every order item.
+        # 1. Atomically transition REQUESTED -> ACCEPTED. Only the request that
+        #    wins this conditional update may reserve inventory.
+        updated = await repository.transition_order_status(
+            db,
+            order.id,
+            OrderStatus.REQUESTED,
+            OrderStatus.ACCEPTED,
+        )
+
+        if not updated:
+            raise HTTPException(
+                status_code=409,
+                detail="Order status has already changed.",
+            )
+
+        # 2. Reserve inventory for every order item, in the same transaction:
+        #    any failure below rolls the status change back as well.
         for item in order.items:
             if item.product_id is None:
                 raise HTTPException(
@@ -401,20 +444,6 @@ async def accept_order(
                     status_code=400,
                     detail=f"Insufficient stock for {item.product_name}.",
                 )
-
-        # 2. Atomically transition REQUESTED -> ACCEPTED.
-        updated = await repository.transition_order_status(
-            db,
-            order.id,
-            OrderStatus.REQUESTED,
-            OrderStatus.ACCEPTED,
-        )
-
-        if not updated:
-            raise HTTPException(
-                status_code=409,
-                detail="Order status has already changed.",
-            )
 
         # 3. Notify buyer.
         await notification_service.create_notification(
@@ -441,6 +470,7 @@ async def accept_order(
         raise
 
 
+@_busy_when_locked
 async def reject_order(
     db: AsyncSession,
     user_id: int,
@@ -476,11 +506,20 @@ async def reject_order(
                 detail="Only requested orders can be rejected.",
             )
 
-        await repository.update_order_status(
+        # Conditional on the expected status: if the buyer cancelled or another
+        # request accepted/rejected the order meanwhile, this one loses.
+        updated = await repository.transition_order_status(
             db,
-            order,
+            order.id,
+            OrderStatus.REQUESTED,
             OrderStatus.REJECTED,
         )
+
+        if not updated:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Order status has already changed. Rejection is not allowed.",
+            )
 
         await notification_service.create_notification(
             db=db,
@@ -506,6 +545,7 @@ async def reject_order(
 
 
 
+@_busy_when_locked
 async def cancel_order(
     db: AsyncSession,
     buyer_id: int,
@@ -533,8 +573,27 @@ async def cancel_order(
                 detail="This order cannot be cancelled.",
             )
 
-        # Release reserved inventory for accepted orders.
-        if order.status == OrderStatus.ACCEPTED:
+        # Atomically claim the cancellation. The update is conditional on the
+        # status that was validated above, so exactly one of several competing
+        # requests (cancel, accept, dispatch, reject) can succeed.
+        previous_status = order.status
+
+        updated = await repository.transition_order_status(
+            db,
+            order.id,
+            previous_status,
+            OrderStatus.CANCELLED,
+        )
+
+        if not updated:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Order status has already changed. Cancellation is not allowed.",
+            )
+
+        # Only the winning request releases the reservation, in the same
+        # transaction; any failure rolls the status change back too.
+        if previous_status == OrderStatus.ACCEPTED:
             for item in order.items:
                 if item.product_id is None:
                     continue
@@ -553,12 +612,6 @@ async def cancel_order(
                             f"'{item.product_name}'."
                         ),
                     )
-
-        await repository.update_order_status(
-            db,
-            order,
-            OrderStatus.CANCELLED,
-        )
 
         seller = await repository.get_seller_by_id(
             db,
@@ -588,6 +641,7 @@ async def cancel_order(
         await db.rollback()
         raise
 
+@_busy_when_locked
 async def dispatch_order(
     db: AsyncSession,
     user_id: int,
@@ -653,6 +707,7 @@ async def dispatch_order(
         await db.rollback()
         raise
 
+@_busy_when_locked
 async def mark_order_delivered(
     db: AsyncSession,
     user_id: int,
@@ -718,6 +773,7 @@ async def mark_order_delivered(
         await db.rollback()
         raise
 
+@_busy_when_locked
 async def confirm_order_receipt(
     db: AsyncSession,
     buyer_id: int,

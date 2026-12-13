@@ -3,6 +3,7 @@ import re
 import unicodedata
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.categories import repository
@@ -184,6 +185,16 @@ async def delete_category(
             detail="Category not found",
         )
 
-    await repository.delete_category(db, category)
+    try:
+        await repository.delete_category(db, category)
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Category cannot be deleted while products "
+                "reference it. Move or delete those products first."
+            ),
+        )
 
     return {"message": "Category deleted successfully"}

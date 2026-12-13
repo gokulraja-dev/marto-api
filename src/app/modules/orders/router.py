@@ -7,6 +7,7 @@ from app.core.dependencies import (
     get_current_user,
     require_roles,
 )
+from app.modules.orders.models import OrderStatus
 from app.modules.users.models import User, UserRole
 from app.modules.orders import service
 from app.modules.orders.schemas import (
@@ -69,6 +70,7 @@ async def get_buyer_orders(
 async def get_seller_orders(
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
+    order_status: OrderStatus | None = Query(default=None, alias="status"),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -77,6 +79,7 @@ async def get_seller_orders(
         current_user.id,
         page,
         limit,
+        order_status,
     )
 
 

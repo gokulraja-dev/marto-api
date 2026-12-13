@@ -190,12 +190,19 @@ async def get_seller_orders(
     seller_id: int,
     offset: int,
     limit: int,
+    status_filter: OrderStatus | None = None,
 ):
-    result = await db.execute(
+    query = (
         select(Order)
         .options(selectinload(Order.items))
         .where(Order.seller_id == seller_id)
-        .order_by(Order.created_at.desc())
+    )
+
+    if status_filter is not None:
+        query = query.where(Order.status == status_filter)
+
+    result = await db.execute(
+        query.order_by(Order.created_at.desc())
         .offset(offset)
         .limit(limit)
     )
@@ -206,12 +213,16 @@ async def get_seller_orders(
 async def count_seller_orders(
     db: AsyncSession,
     seller_id: int,
+    status_filter: OrderStatus | None = None,
 ):
-    result = await db.execute(
-        select(func.count(Order.id)).where(
-            Order.seller_id == seller_id
-        )
+    query = select(func.count(Order.id)).where(
+        Order.seller_id == seller_id
     )
+
+    if status_filter is not None:
+        query = query.where(Order.status == status_filter)
+
+    result = await db.execute(query)
 
     return result.scalar_one()
 

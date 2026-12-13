@@ -42,6 +42,7 @@ class ProductResponse(BaseModel):
     unit: str
     minimum_order_quantity: float
     available_stock: float | None
+    reserved_stock: float
     is_active: bool
 
 

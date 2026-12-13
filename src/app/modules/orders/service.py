@@ -338,6 +338,7 @@ async def list_seller_orders(
     user_id: int,
     page: int = 1,
     limit: int = 20,
+    status_filter: OrderStatus | None = None,
 ):
     seller = await repository.get_seller_by_user_id(
         db,
@@ -357,11 +358,13 @@ async def list_seller_orders(
         seller.id,
         offset,
         limit,
+        status_filter,
     )
 
     total = await repository.count_seller_orders(
         db,
         seller.id,
+        status_filter,
     )
 
     return OrderListResponse(

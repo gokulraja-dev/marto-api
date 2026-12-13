@@ -65,15 +65,32 @@ async def get_checkout_items(
     return result.all()
 
 
-async def clear_cart_items(
+async def claim_cart_items(
     db: AsyncSession,
     cart_id: int,
+    items: list[tuple[int, float]],
 ):
-    await db.execute(
-        delete(CartItem).where(
-            CartItem.cart_id == cart_id
+    """
+    Atomically consume exactly the cart rows (id, quantity) that checkout
+    validated. This is the checkout's first write, so it takes the database
+    write lock; a concurrent checkout (or cart edit) that already consumed or
+    changed any of these rows makes the row count fall short.
+
+    Returns True only if every row was consumed.
+    """
+    consumed = 0
+
+    for item_id, quantity in items:
+        result = await db.execute(
+            delete(CartItem).where(
+                CartItem.id == item_id,
+                CartItem.cart_id == cart_id,
+                CartItem.quantity == quantity,
+            )
         )
-    )
+        consumed += result.rowcount
+
+    return consumed == len(items)
 
 
 # --------------------------------------------------

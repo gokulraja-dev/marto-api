@@ -1,9 +1,10 @@
 
-from math import ceil
+from math import ceil, isfinite
 from secrets import token_hex
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.orders import repository
@@ -80,9 +81,8 @@ async def checkout(
                     ),
                 )
 
-            if cart_item.quantity > (
-                product.available_stock - product.reserved_stock
-            ):
+            # Same rule the cart enforces when items are added or updated.
+            if cart_item.quantity < product.minimum_order_quantity:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
@@ -92,10 +92,26 @@ async def checkout(
                     ),
                 )
 
+            # available_stock = NULL means inventory is untracked (see
+            # repository.reserve_product_stock); there is nothing to validate.
             if product.available_stock is not None:
                 available_quantity = (
                     product.available_stock - product.reserved_stock
                 )
+
+                # Stock figures that cannot be trusted must not be sold.
+                if (
+                    not isfinite(available_quantity)
+                    or product.reserved_stock < 0
+                    or available_quantity < 0
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail=(
+                            f"Inventory for '{product.name}' is currently "
+                            f"unavailable."
+                        ),
+                    )
 
                 if cart_item.quantity > available_quantity:
                     raise HTTPException(
@@ -116,7 +132,25 @@ async def checkout(
                 (cart_item, product)
             )
 
-        # 5. Create one order for each seller.
+        # 5. Claim the validated cart rows. This is the first write of the
+        #    transaction: only one checkout can consume a given cart state, so
+        #    a concurrent duplicate is rejected here, before any order exists.
+        claimed = await repository.claim_cart_items(
+            db,
+            cart.id,
+            [(item.id, item.quantity) for item, *_ in checkout_items],
+        )
+
+        if not claimed:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    "Your cart changed or was already checked out. "
+                    "Please review your cart and try again."
+                ),
+            )
+
+        # 6. Create one order for each seller.
         for seller_id, group in seller_groups.items():
 
             order_items_data = []
@@ -145,7 +179,7 @@ async def checkout(
                     "line_total": line_total,
                 })
 
-            # 6. Generate a unique order reference.
+            # 7. Generate a unique order reference.
             order_number = (
                 f"MRTO-{datetime.now(timezone.utc):%Y%m%d}-"
                 f"{token_hex(4).upper()}"
@@ -204,11 +238,22 @@ async def checkout(
                 reference_id=order.id,
             )
 
-        # 7. Clear cart only after all orders are created.
-        await repository.clear_cart_items(db, cart.id)
-
-        # 8. Commit all orders and cart changes together.
+        # 8. Commit the consumed cart and all orders together.
         await db.commit()
+
+    except OperationalError as exc:
+        # Concurrent writers can exhaust SQLite's busy timeout. Nothing was
+        # committed, so the client can safely retry.
+        await db.rollback()
+
+        if "database is locked" not in str(exc):
+            raise
+
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Checkout is busy. Please try again in a moment.",
+            headers={"Retry-After": "1"},
+        )
 
     except Exception:
         # Roll back all changes if any operation fails.
@@ -697,22 +742,6 @@ async def confirm_order_receipt(
                 detail="Only delivered orders can be completed.",
             )
 
-        for item in order.items:
-            if item.product_id is None:
-                continue
-
-            completed = await repository.complete_product_stock(
-                db,
-                item.product_id,
-                item.quantity,
-            )
-
-            if not completed:
-                raise HTTPException(
-                    status_code=409,
-                    detail=f"Unable to finalize stock for {item.product_name}.",
-                )
-
         # 1. Atomically transition DELIVERED -> COMPLETED.
         updated = await repository.transition_order_status(
             db,
@@ -727,7 +756,8 @@ async def confirm_order_receipt(
                 detail="Order status has already changed. Receipt confirmation is not allowed.",
             )
 
-        # 2. Finalize inventory.
+        # 2. Finalize inventory exactly once, only by the request that won the
+        #    status transition. Any failure rolls back the status change too.
         for item in order.items:
             if item.product_id is None:
                 continue

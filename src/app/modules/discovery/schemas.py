@@ -41,6 +41,8 @@ class DiscoveryProductResponse(BaseModel):
     primary_image: str | None = None
 
 class DiscoveryProductImageResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: int
     image_url: str
     caption: str | None

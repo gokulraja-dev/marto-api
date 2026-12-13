@@ -1,4 +1,4 @@
-
+from math import isfinite
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -217,19 +217,26 @@ async def reserve_product_stock(
     """
     Returns:
         True  - Stock successfully reserved.
-        False - Product missing or insufficient stock.
-        None  - Product has untracked inventory.
+        False - Product missing, invalid quantity, or insufficient stock.
+        None  - Product exists but inventory is untracked.
     """
 
+    if not isfinite(quantity) or quantity <= 0:
+        return False
+
     result = await db.execute(
-        select(Product.available_stock).where(
-            Product.id == product_id
-        )
+        select(
+            Product.id.label("product_id"),
+            Product.available_stock.label("available_stock"),
+        ).where(Product.id == product_id)
     )
 
-    available_stock = result.scalar_one_or_none()
+    product = result.one_or_none()
 
-    if available_stock is None:
+    if product is None:
+        return False
+
+    if product.available_stock is None:
         return None
 
     result = await db.execute(
@@ -247,32 +254,41 @@ async def reserve_product_stock(
     return result.rowcount == 1
 
 
+
 async def release_product_stock(
     db: AsyncSession,
     product_id: int,
     quantity: float,
 ):
     """
-    Releases previously reserved stock.
-
-    Returns False if the reservation cannot be released.
+    Returns:
+        True  - Reservation released or inventory is untracked.
+        False - Product missing, invalid quantity, or reservation unavailable.
     """
 
+    if not isfinite(quantity) or quantity <= 0:
+        return False
+
     result = await db.execute(
-        select(Product.available_stock).where(
-            Product.id == product_id
-        )
+        select(
+            Product.id.label("product_id"),
+            Product.available_stock.label("available_stock"),
+        ).where(Product.id == product_id)
     )
 
-    available_stock = result.scalar_one_or_none()
+    product = result.one_or_none()
 
-    if available_stock is None:
+    if product is None:
+        return False
+
+    if product.available_stock is None:
         return True
 
     result = await db.execute(
         update(Product)
         .where(
             Product.id == product_id,
+            Product.available_stock.is_not(None),
             Product.reserved_stock >= quantity,
         )
         .values(
@@ -291,23 +307,35 @@ async def complete_product_stock(
     """
     Deducts completed order quantity from physical stock
     and releases the corresponding reservation.
+
+    Returns:
+        True  - Inventory successfully finalized or untracked.
+        False - Product missing, invalid quantity, or insufficient stock.
     """
 
+    if not isfinite(quantity) or quantity <= 0:
+        return False
+
     result = await db.execute(
-        select(Product.available_stock).where(
-            Product.id == product_id
-        )
+        select(
+            Product.id.label("product_id"),
+            Product.available_stock.label("available_stock"),
+        ).where(Product.id == product_id)
     )
 
-    available_stock = result.scalar_one_or_none()
+    product = result.one_or_none()
 
-    if available_stock is None:
+    if product is None:
+        return False
+
+    if product.available_stock is None:
         return True
 
     result = await db.execute(
         update(Product)
         .where(
             Product.id == product_id,
+            Product.available_stock.is_not(None),
             Product.available_stock >= quantity,
             Product.reserved_stock >= quantity,
         )
@@ -318,6 +346,7 @@ async def complete_product_stock(
     )
 
     return result.rowcount == 1
+
 
 
 async def get_seller_order(
@@ -378,3 +407,32 @@ async def get_order_details(
     )
 
     return result.scalar_one_or_none()
+
+async def get_seller_by_id(
+    db: AsyncSession,
+    seller_id: int,
+):
+    result = await db.execute(
+        select(Seller).where(Seller.id == seller_id)
+    )
+
+    return result.scalar_one_or_none()
+
+async def transition_order_status(
+    db: AsyncSession,
+    order_id: int,
+    current_status: OrderStatus,
+    new_status: OrderStatus,
+):
+    result = await db.execute(
+        update(Order)
+        .where(
+            Order.id == order_id,
+            Order.status == current_status,
+        )
+        .values(status=new_status)
+    )
+
+    await db.flush()
+
+    return result.rowcount == 1

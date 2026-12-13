@@ -57,10 +57,40 @@ async def get_seller_products(
 async def update_product(
     db: AsyncSession,
     product: Product,
+    stock_adjustment: float | None = None,
     **kwargs,
-) -> Product:
-    for key, value in kwargs.items():
-        setattr(product, key, value)
+) -> Product | None:
+
+    values = kwargs.copy()
+
+    statement = update(Product).where(
+        Product.id == product.id,
+        Product.seller_id == product.seller_id,
+    )
+
+    if stock_adjustment is not None:
+        statement = statement.where(
+            Product.available_stock.is_not(None),
+            (
+                Product.available_stock + stock_adjustment
+            ) >= Product.reserved_stock,
+        )
+
+        values["available_stock"] = (
+            Product.available_stock + stock_adjustment
+        )
+
+    # No changes to apply.
+    if not values:
+        return product
+
+    result = await db.execute(
+        statement.values(**values)
+    )
+
+    if result.rowcount != 1:
+        await db.rollback()
+        return None
 
     await db.commit()
     await db.refresh(product)

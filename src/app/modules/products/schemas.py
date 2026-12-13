@@ -19,7 +19,13 @@ class ProductUpdate(BaseModel):
     price: float | None = Field(default=None, gt=0)
     unit: str | None = Field(default=None, min_length=1, max_length=30)
     minimum_order_quantity: float | None = Field(default=None, gt=0)
-    available_stock: float | None = Field(default=None, ge=0)
+
+    stock_adjustment: float | None = Field(
+        default=None,
+        allow_inf_nan=False,
+        ne=0,
+    )
+
     is_active: bool | None = None
 
 

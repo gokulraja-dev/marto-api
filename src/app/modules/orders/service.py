@@ -15,6 +15,7 @@ from app.modules.orders.schemas import (
     OrderListResponse,
 )
 from app.modules.conversations import repository as conversation_repository
+from app.modules.notifications import service as notification_service
 
 async def checkout(
     db: AsyncSession,
@@ -91,17 +92,19 @@ async def checkout(
                     ),
                 )
 
-            if (
-                product.available_stock is not None
-                and cart_item.quantity > product.available_stock
-            ):
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Insufficient stock for '{product.name}'. "
-                        f"Available stock: {product.available_stock}."
-                    ),
+            if product.available_stock is not None:
+                available_quantity = (
+                    product.available_stock - product.reserved_stock
                 )
+
+                if cart_item.quantity > available_quantity:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"Insufficient stock for '{product.name}'. "
+                            f"Available stock: {available_quantity}."
+                        ),
+                    )
 
             if seller.id not in seller_groups:
                 seller_groups[seller.id] = {
@@ -187,6 +190,18 @@ async def checkout(
                 order_id=order.id,
                 buyer_id=buyer_id,
                 seller_id=order.seller_id,
+            )
+
+            await notification_service.create_notification(
+                db=db,
+                user_id=group["seller"].user_id,
+                title="New Order Received",
+                message=(
+                    f"You have received a new order "
+                    f"({order.order_number}). Please review it."
+                ),
+                notification_type="NEW_ORDER",
+                reference_id=order.id,
             )
 
         # 7. Clear cart only after all orders are created.
@@ -322,12 +337,12 @@ async def accept_order(
                 detail="Only requested orders can be accepted.",
             )
 
-        # Reserve stock for every order item.
+        # 1. Reserve inventory for every order item.
         for item in order.items:
             if item.product_id is None:
                 raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Product '{item.product_name}' is unavailable.",
+                    status_code=400,
+                    detail=f"Product unavailable: {item.product_name}.",
                 )
 
             reserved = await repository.reserve_product_stock(
@@ -338,16 +353,38 @@ async def accept_order(
 
             if reserved is False:
                 raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Insufficient stock for '{item.product_name}'.",
+                    status_code=400,
+                    detail=f"Insufficient stock for {item.product_name}.",
                 )
 
-        await repository.update_order_status(
+        # 2. Atomically transition REQUESTED -> ACCEPTED.
+        updated = await repository.transition_order_status(
             db,
-            order,
+            order.id,
+            OrderStatus.REQUESTED,
             OrderStatus.ACCEPTED,
         )
 
+        if not updated:
+            raise HTTPException(
+                status_code=409,
+                detail="Order status has already changed.",
+            )
+
+        # 3. Notify buyer.
+        await notification_service.create_notification(
+            db=db,
+            user_id=order.buyer_id,
+            title="Order Accepted",
+            message=(
+                f"Your order {order.order_number} "
+                f"has been accepted by the seller."
+            ),
+            notification_type="ORDER_ACCEPTED",
+            reference_id=order.id,
+        )
+
+        # 4. Commit everything together.
         await db.commit()
 
         return {
@@ -398,6 +435,18 @@ async def reject_order(
             db,
             order,
             OrderStatus.REJECTED,
+        )
+
+        await notification_service.create_notification(
+            db=db,
+            user_id=order.buyer_id,
+            title="Order Rejected",
+            message=(
+                f"Unfortunately, your order {order.order_number} "
+                f"has been rejected by the seller."
+            ),
+            notification_type="ORDER_REJECTED",
+            reference_id=order.id,
         )
 
         await db.commit()
@@ -466,6 +515,24 @@ async def cancel_order(
             OrderStatus.CANCELLED,
         )
 
+        seller = await repository.get_seller_by_id(
+            db,
+            order.seller_id,
+        )
+
+        if seller is not None:
+            await notification_service.create_notification(
+                db=db,
+                user_id=seller.user_id,
+                title="Order Cancelled",
+                message=(
+                    f"Order {order.order_number} "
+                    f"has been cancelled by the buyer."
+                ),
+                notification_type="ORDER_CANCELLED",
+                reference_id=order.id,
+            )
+
         await db.commit()
 
         return {
@@ -508,10 +575,29 @@ async def dispatch_order(
                 detail="Only accepted orders can be dispatched.",
             )
 
-        await repository.update_order_status(
+        updated = await repository.transition_order_status(
             db,
-            order,
+            order.id,
+            OrderStatus.ACCEPTED,
             OrderStatus.DISPATCHED,
+        )
+
+        if not updated:
+            raise HTTPException(
+                status_code=409,
+                detail="Order status has already changed. Dispatch is not allowed.",
+            )
+
+        await notification_service.create_notification(
+            db=db,
+            user_id=order.buyer_id,
+            title="Order Dispatched",
+            message=(
+                f"Your order {order.order_number} "
+                f"has been dispatched by the seller."
+            ),
+            notification_type="ORDER_DISPATCHED",
+            reference_id=order.id,
         )
 
         await db.commit()
@@ -554,10 +640,29 @@ async def mark_order_delivered(
                 detail="Only dispatched orders can be marked as delivered.",
             )
 
-        await repository.update_order_status(
+        updated = await repository.transition_order_status(
             db,
-            order,
+            order.id,
+            OrderStatus.DISPATCHED,
             OrderStatus.DELIVERED,
+        )
+
+        if not updated:
+            raise HTTPException(
+                status_code=409,
+                detail="Order status has already changed. Delivery confirmation is not allowed.",
+            )
+
+        await notification_service.create_notification(
+            db=db,
+            user_id=order.buyer_id,
+            title="Order Delivered",
+            message=(
+                f"Your order {order.order_number} has been marked "
+                f"as delivered. Please confirm receipt."
+            ),
+            notification_type="ORDER_DELIVERED",
+            reference_id=order.id,
         )
 
         await db.commit()
@@ -608,12 +713,57 @@ async def confirm_order_receipt(
                     detail=f"Unable to finalize stock for {item.product_name}.",
                 )
 
-        await repository.update_order_status(
+        # 1. Atomically transition DELIVERED -> COMPLETED.
+        updated = await repository.transition_order_status(
             db,
-            order,
+            order.id,
+            OrderStatus.DELIVERED,
             OrderStatus.COMPLETED,
         )
 
+        if not updated:
+            raise HTTPException(
+                status_code=409,
+                detail="Order status has already changed. Receipt confirmation is not allowed.",
+            )
+
+        # 2. Finalize inventory.
+        for item in order.items:
+            if item.product_id is None:
+                continue
+
+            completed = await repository.complete_product_stock(
+                db,
+                item.product_id,
+                item.quantity,
+            )
+
+            if not completed:
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Unable to finalize stock for {item.product_name}.",
+                )
+
+        # 3. Notify seller.
+        seller = await repository.get_seller_by_id(
+            db,
+            order.seller_id,
+        )
+
+        if seller is not None:
+            await notification_service.create_notification(
+                db=db,
+                user_id=seller.user_id,
+                title="Order Completed",
+                message=(
+                    f"The buyer has confirmed receipt of "
+                    f"order {order.order_number}."
+                ),
+                notification_type="ORDER_COMPLETED",
+                reference_id=order.id,
+            )
+
+        # 4. Commit everything together.
         await db.commit()
 
         return {"message": "Order completed successfully."}

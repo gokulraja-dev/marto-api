@@ -15,9 +15,12 @@ engine = create_async_engine(
 
 
 @event.listens_for(engine.sync_engine, "connect")
-def enable_foreign_keys(connection, record):
+def configure_sqlite(connection, record):
     cursor = connection.cursor()
+
     cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA busy_timeout=5000")
+
     cursor.close()
 
 

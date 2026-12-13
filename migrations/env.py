@@ -22,6 +22,7 @@ from app.modules.products import models
 from app.modules.addresses import models
 from app.modules.cart import models
 from app.modules.orders import models
+from app.modules.conversations import models
 
 config = context.config
 

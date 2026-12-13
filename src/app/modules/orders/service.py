@@ -14,7 +14,7 @@ from app.modules.orders.schemas import (
     OrderCheckoutResponse,
     OrderListResponse,
 )
-
+from app.modules.conversations import repository as conversation_repository
 
 async def checkout(
     db: AsyncSession,
@@ -79,7 +79,9 @@ async def checkout(
                     ),
                 )
 
-            if cart_item.quantity < product.minimum_order_quantity:
+            if cart_item.quantity > (
+                product.available_stock - product.reserved_stock
+            ):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
@@ -179,6 +181,13 @@ async def checkout(
             )
 
             order_ids.append(order.id)
+
+            await conversation_repository.create_conversation(
+                db=db,
+                order_id=order.id,
+                buyer_id=buyer_id,
+                seller_id=order.seller_id,
+            )
 
         # 7. Clear cart only after all orders are created.
         await repository.clear_cart_items(db, cart.id)

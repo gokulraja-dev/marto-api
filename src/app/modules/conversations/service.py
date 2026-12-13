@@ -6,6 +6,7 @@ from app.modules.conversations import repository
 from app.modules.conversations.schemas import MessageCreate
 from app.modules.orders import repository as order_repository
 from app.modules.users.models import UserRole
+from app.modules.notifications import service as notification_service
 
 
 async def get_or_create_conversation(
@@ -103,6 +104,32 @@ async def send_message(
                 status_code=400,
                 detail="Message cannot be empty.",
             )
+
+        # Identify the other participant.
+        if user_role == UserRole.BUYER:
+            seller = await repository.get_seller_by_id(
+                db,
+                conversation.seller_id,
+            )
+
+            recipient_id = seller.user_id
+
+        else:
+            recipient_id = conversation.buyer_id
+
+
+        # Notify the other participant.
+        await notification_service.create_notification(
+            db=db,
+            user_id=recipient_id,
+            title="New Message",
+            message=(
+                f"You have received a new message "
+                f"regarding order #{order_id}."
+            ),
+            notification_type="NEW_MESSAGE",
+            reference_id=order_id,
+        )
 
         await db.commit()
         await db.refresh(new_message)

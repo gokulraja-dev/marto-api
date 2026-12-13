@@ -9,7 +9,8 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
-    UniqueConstraint
+    UniqueConstraint,
+    CheckConstraint
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -24,6 +25,15 @@ class Product(Base):
             "seller_id",
             "slug",
             name="uq_product_seller_slug",
+        ),
+        CheckConstraint(
+            "reserved_stock >= 0",
+            name="ck_products_reserved_stock_non_negative",
+        ),
+
+        CheckConstraint(
+            "available_stock IS NULL OR reserved_stock <= available_stock",
+            name="ck_products_reserved_not_exceed_available",
         ),
     )
 
@@ -99,6 +109,7 @@ class Product(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    
 
 
 class ProductImage(Base):

@@ -62,7 +62,6 @@ async def update_product(
         db, current_user.id, product_id, payload
     )
 
-
 @router.delete("/{product_id}")
 async def delete_product(
     product_id: int,

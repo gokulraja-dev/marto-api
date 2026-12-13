@@ -154,6 +154,27 @@ async def update_product(
 
     update_data = payload.model_dump(exclude_unset=True)
 
+    # Extract stock adjustment separately.
+    stock_adjustment = update_data.pop(
+        "stock_adjustment", None
+    )
+
+    if "stock_adjustment" in payload.model_fields_set:
+        if stock_adjustment is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Stock adjustment cannot be null.",
+            )
+
+        if product.available_stock is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=(
+                    "Inventory tracking is disabled for this product."
+                ),
+            )
+
+    # Validate category.
     if "category_id" in update_data:
         if update_data["category_id"] is None:
             raise HTTPException(
@@ -165,6 +186,7 @@ async def update_product(
             db, seller.id, update_data["category_id"]
         )
 
+    # Validate product name and generate slug.
     if "name" in update_data:
         if update_data["name"] is None:
             raise HTTPException(
@@ -194,8 +216,12 @@ async def update_product(
         update_data["name"] = name
         update_data["slug"] = slug
 
+    # Validate product unit.
     if "unit" in update_data:
-        if not update_data["unit"] or not update_data["unit"].strip():
+        if (
+            not update_data["unit"]
+            or not update_data["unit"].strip()
+        ):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Product unit cannot be empty",
@@ -203,9 +229,24 @@ async def update_product(
 
         update_data["unit"] = update_data["unit"].strip()
 
-    return await repository.update_product(
-        db, product, **update_data
+    updated_product = await repository.update_product(
+        db,
+        product,
+        stock_adjustment=stock_adjustment,
+        **update_data,
     )
+
+    if updated_product is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Stock adjustment failed. "
+                "The reduction cannot exceed the sellable stock, "
+                "or the product inventory was changed concurrently."
+            ),
+        )
+
+    return updated_product
 
 
 async def delete_product(

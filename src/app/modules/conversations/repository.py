@@ -122,3 +122,13 @@ async def get_user_conversations(
     )
 
     return result.scalars().all()
+
+async def get_seller_by_id(
+    db: AsyncSession,
+    seller_id: int,
+):
+    result = await db.execute(
+        select(Seller).where(Seller.id == seller_id)
+    )
+
+    return result.scalar_one_or_none()

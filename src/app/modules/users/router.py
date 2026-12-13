@@ -3,6 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from typing import Annotated
 
+from app.core.rate_limit import register_rate_limit
 from app.database.connection import get_db
 from . schemas import UserCreate
 from . import service
@@ -20,6 +21,7 @@ db = Annotated[AsyncSession, Depends(get_db)]
 @router.post(
         "",
         status_code=status.HTTP_201_CREATED,
+        dependencies=[Depends(register_rate_limit)],
         summary="Create new user",
         description="Register new user to the platform"
     )

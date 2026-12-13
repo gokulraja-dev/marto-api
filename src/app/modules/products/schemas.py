@@ -1,5 +1,5 @@
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ProductCreate(BaseModel):
@@ -23,10 +23,17 @@ class ProductUpdate(BaseModel):
     stock_adjustment: float | None = Field(
         default=None,
         allow_inf_nan=False,
-        ne=0,
     )
 
     is_active: bool | None = None
+
+    @field_validator("stock_adjustment")
+    @classmethod
+    def stock_adjustment_must_not_be_zero(cls, value: float | None) -> float | None:
+        # Pydantic has no `ne` constraint; a zero adjustment is meaningless, so reject it.
+        if value == 0:
+            raise ValueError("Stock adjustment must not be zero")
+        return value
 
 
 class ProductResponse(BaseModel):

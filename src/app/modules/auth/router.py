@@ -5,6 +5,7 @@ from typing import Annotated
 from app.database.connection import get_db
 from app.core.config import settings
 from app.core.dependencies import get_current_user
+from app.core.rate_limit import login_rate_limit
 from app.modules.users.models import User
 from .schemas import LoginRequest, TokenResponse
 from . import service
@@ -18,7 +19,11 @@ router = APIRouter(
 # Database Injection
 db = Annotated[AsyncSession, Depends(get_db)]
 
-@router.post("/login", response_model=TokenResponse)
+@router.post(
+    "/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(login_rate_limit)],
+)
 async def login_router(
     payload: LoginRequest,
     response: Response,

@@ -11,6 +11,8 @@ from app.core.config import settings
 engine = create_async_engine(
     settings.DATABASE_URL,
     echo=settings.DEBUG,
+    # Never put bound parameters (password hashes, emails) into SQL logs or error messages.
+    hide_parameters=True,
 )
 
 

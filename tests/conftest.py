@@ -10,6 +10,7 @@ import pytest
 _tmp = Path(tempfile.mkdtemp(prefix="marto-tests-")) / "test.db"
 # Must be set before `app` is imported: settings are read at import time.
 os.environ["DEBUG"] = "false"
+os.environ["RATE_LIMIT_ENABLED"] = "false"  # one test client = one IP; enabled per-test
 os.environ["DATABASE_URL"] = f"sqlite+aiosqlite:///{_tmp.as_posix()}"
 
 from fastapi.testclient import TestClient

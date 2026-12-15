@@ -24,7 +24,7 @@ def _reject(code: int, detail: str, reason: str, owner_id: int, image_type: str)
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MEDIA_ROOT = Path(settings.MEDIA_ROOT) if settings.MEDIA_ROOT else PROJECT_ROOT / "media"
 
-MAX_IMAGE_SIZE = 5 * 1024 * 1024
+MAX_IMAGE_SIZE = 15 * 1024 * 1024  # keep in step with marto-web `lib/image-upload.ts` and the Nginx limit
 MAX_IMAGE_PIXELS = 25_000_000
 
 ALLOWED_FORMATS = {
@@ -48,7 +48,7 @@ async def save_uploaded_image(
         raise _reject(400, "Uploaded file is empty", "empty", owner_id, image_type)
 
     if len(content) > MAX_IMAGE_SIZE:
-        raise _reject(413, "Image size must not exceed 5 MB", "too_large", owner_id, image_type)
+        raise _reject(413, "Image size must not exceed 15 MB", "too_large", owner_id, image_type)
 
     try:
         with Image.open(BytesIO(content)) as image:

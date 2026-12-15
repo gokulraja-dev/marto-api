@@ -82,7 +82,7 @@ server {
     ssl_certificate     /etc/letsencrypt/live/<domain>/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/<domain>/privkey.pem;
 
-    client_max_body_size 6m;                 # API limit is 5 MB per image
+    client_max_body_size 1m;                 # default for every API call; image uploads get more below
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header X-Content-Type-Options nosniff always;
     add_header X-Frame-Options DENY always;
@@ -112,6 +112,19 @@ server {
     location = /api/user {
         limit_req zone=marto_register burst=4 nodelay;
         proxy_pass http://127.0.0.1:8000/user;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    # Image uploads: the API accepts up to 15 MB per image (utils/storage.py MAX_IMAGE_SIZE).
+    # Nginx limits the WHOLE request body and one request can carry several images
+    # (product: 5, seller gallery: 10, domain: 10), so allow 10 x 15 MB plus multipart overhead.
+    # Without this, Nginx answers 413 before the API sees a file that is within the limit.
+    location ~ ^/api/(sellers/me/(logo|images)|products/[0-9]+/images|domains/[0-9]+/images)$ {
+        client_max_body_size 160m;
+        proxy_request_buffering on;          # Nginx buffers the body; uvicorn never sees a slow upload
+        proxy_pass http://127.0.0.1:8000/$1;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;

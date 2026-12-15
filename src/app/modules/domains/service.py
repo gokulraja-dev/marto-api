@@ -115,7 +115,14 @@ async def update_domain(
     domain_id: int,
     payload: DomainUpdate,
 ):
-    domain = await get_domain(db, domain_id)
+    # The ORM record, not the formatted response: the repository commits and refreshes it.
+    domain = await repository.get_domain_by_id(db, domain_id)
+
+    if not domain:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Domain not found",
+        )
 
     updates = payload.model_dump(exclude_unset=True)
 
@@ -174,7 +181,7 @@ async def update_domain(
         )
 
     try:
-        return await repository.update_domain(
+        await repository.update_domain(
             db, domain, **updates
         )
     except IntegrityError:
@@ -183,6 +190,8 @@ async def update_domain(
             status_code=status.HTTP_409_CONFLICT,
             detail="Domain name or slug already exists",
         )
+
+    return await get_domain(db, domain_id)
 
 async def upload_domain_images(
     db: AsyncSession,
